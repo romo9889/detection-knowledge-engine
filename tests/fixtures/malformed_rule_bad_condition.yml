@@ -1,0 +1,10 @@
+id: broken_typo_condition
+title: Rule with a typo'd condition reference
+description: The condition references "selction" (typo) instead of "selection".
+level: high
+logsource:
+  source: aws_cloudtrail
+detection:
+  selection:
+    action: "sts:AssumeRole"
+condition: selction

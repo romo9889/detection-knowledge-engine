@@ -1,0 +1,47 @@
+id: k8s_privileged_pod_creation
+title: Privileged Pod, HostPath Mount, or Cluster-Admin Binding Created
+status: experimental
+description: >
+  Detects creation of a Pod that requests privileged mode, a hostPath
+  volume mount, or host PID namespace access, OR creation of a
+  ClusterRoleBinding to the built-in cluster-admin role. Each of these
+  independently grants a workload effective node-level or cluster-level
+  control and is a common container-escape / privilege-escalation
+  primitive -- any one of them firing is treated as equally actionable,
+  hence the "1 of" condition rather than requiring several together.
+author: r.obeid
+date: 2026-09-17
+mitre:
+  - T1610 # Deploy Container
+  - T1611 # Escape to Host
+level: high
+logsource:
+  source: k8s_audit
+detection:
+  selection_privileged_container:
+    verb: create
+    objectRef.resource: pods
+    requestObject.spec.containers[].securityContext.privileged: true
+  selection_host_path_mount:
+    verb: create
+    objectRef.resource: pods
+    requestObject.spec.volumes[].hostPath.path|exists: true
+  selection_host_pid_namespace:
+    verb: create
+    objectRef.resource: pods
+    requestObject.spec.hostPID: true
+  selection_cluster_admin_binding:
+    verb: create
+    objectRef.resource: clusterrolebindings
+    requestObject.roleRef.name: cluster-admin
+condition: 1 of selection_*
+falsepositives:
+  - Cluster-managed system workloads in kube-system that legitimately need
+    hostPath or privileged mode (CNI plugins, node log collectors, CSI
+    drivers). Tune by excluding known system namespaces/service accounts
+    rather than removing the selection.
+  - Cluster bootstrap automation that binds cluster-admin to a short-lived
+    setup ServiceAccount before deleting it.
+tags:
+  - privilege_escalation
+  - container_escape

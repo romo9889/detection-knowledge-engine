@@ -1,0 +1,3 @@
+id: broken_yaml
+title: "Unterminated quote makes this invalid YAML
+description: missing closing quote above should cause a YAML parse error

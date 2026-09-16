@@ -1,0 +1,4 @@
+{"eventVersion": "1.08", "eventID": "evt-good-1", "eventTime": "2026-09-17T10:00:00Z", "eventSource": "sts.amazonaws.com", "eventName": "AssumeRole", "eventType": "AwsApiCall", "userIdentity": {"type": "AssumedRole", "arn": "arn:aws:sts::123456789012:assumed-role/Dev/j"}}
+{this is not valid json at all
+{"eventVersion": "1.08", "eventTime": "2026-09-17T10:01:00Z", "eventSource": "sts.amazonaws.com", "eventName": "AssumeRole", "eventType": "AwsApiCall", "userIdentity": {"type": "AssumedRole"}}
+{"eventVersion": "1.08", "eventID": "evt-good-2", "eventTime": "2026-09-17T10:02:00Z", "eventSource": "sts.amazonaws.com", "eventName": "AssumeRole", "eventType": "AwsApiCall", "userIdentity": {"type": "AssumedRole", "arn": "arn:aws:sts::123456789012:assumed-role/Dev/j"}}

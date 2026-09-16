@@ -1,0 +1,37 @@
+id: anomalous_outbound_egress
+title: Unrestricted Security Group Egress or VPC Flow Log Tampering
+status: experimental
+description: >
+  Detects two distinct precursors to lateral movement or exfiltration over
+  the network boundary: a security group rule authorizing unrestricted
+  (0.0.0.0/0) outbound traffic, or deletion of VPC Flow Logs (which
+  removes the primary network telemetry source used to detect the
+  exfiltration itself). Scoped to AWS CloudTrail only in this iteration --
+  see the Milestone 2 write-up for why a cross-source (AWS + K8s
+  NetworkPolicy) version of this rule is deliberately deferred rather than
+  forcing the current single-logsource-per-rule schema to support it.
+author: r.obeid
+date: 2026-09-17
+mitre:
+  - T1562.007 # Impair Defenses: Disable or Modify Cloud Firewall
+  - T1048 # Exfiltration Over Alternative Protocol
+level: medium
+logsource:
+  source: aws_cloudtrail
+detection:
+  selection_open_egress_sg:
+    action: "ec2:AuthorizeSecurityGroupEgress"
+    requestParameters.ipPermissions.items[].ipRanges.items[].cidrIp: "0.0.0.0/0"
+  selection_flow_logs_disabled:
+    action: "ec2:DeleteFlowLogs"
+condition: 1 of selection_*
+falsepositives:
+  - Legitimate broad egress rules authored during initial environment
+    setup, before least-privilege network policy is applied -- expect
+    noise in non-production accounts; tune severity down or scope by
+    account tag.
+  - Planned flow log migration (delete-then-recreate under a new log
+    group), which should be a rare, change-ticket-correlated event.
+tags:
+  - defense_evasion
+  - exfiltration

@@ -1,0 +1,36 @@
+id: aws_sts_assume_role_chaining
+title: Chained AWS STS AssumeRole Calls Across Distinct Roles
+status: experimental
+description: >
+  Detects a single caller identity assuming 3 or more distinct IAM roles
+  within a 5 minute window. Sequential role assumption ("role chaining")
+  is a common technique for escaping a narrowly-scoped role's permission
+  boundary, or for laundering the origin identity behind an action to
+  frustrate forensic reconstruction.
+author: r.obeid
+date: 2026-09-17
+mitre:
+  - T1548.005 # Abuse Elevation Control Mechanism: Temporary Elevated Cloud Access
+  - T1078.004 # Valid Accounts: Cloud Accounts
+level: high
+logsource:
+  source: aws_cloudtrail
+detection:
+  selection:
+    action: "sts:AssumeRole"
+condition: selection
+correlation:
+  type: value_count
+  group_by: actor
+  field: resource
+  distinct: true
+  gte: 3
+  window_seconds: 300
+falsepositives:
+  - CI/CD or cross-account deployment tooling that legitimately assumes
+    many roles in quick succession as part of a pipeline run.
+  - Federation/SSO broker roles that many humans hop through, where
+    `actor` (the broker identity) is shared rather than per-user.
+tags:
+  - privilege_escalation
+  - lateral_movement
