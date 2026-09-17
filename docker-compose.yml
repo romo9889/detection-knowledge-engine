@@ -1,0 +1,33 @@
+services:
+  log-generator:
+    build:
+      context: .
+      target: builder
+    working_dir: /app
+    command: >
+      python scripts/generate_synthetic_logs.py --live
+      --out-dir /app/data/samples --inject all
+      --interval-seconds 2 --attack-every-seconds 45
+    volumes:
+      - log-data:/app/data/samples
+
+  engine:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      - log-generator
+    environment:
+      POLL_INTERVAL_SECONDS: "0.5"
+    volumes:
+      # Not mounted read-only: the engine's entrypoint touch()es these
+      # files into existence if the generator hasn't created them yet
+      # (compose `depends_on` only waits for container start, not file
+      # readiness). It never writes content, only reads -- but a
+      # read-only mount would make that touch() race-fail on a slow
+      # generator startup, so this is a deliberate, documented choice
+      # over the "cleaner-looking" :ro.
+      - log-data:/app/data/samples
+
+volumes:
+  log-data:

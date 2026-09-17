@@ -17,8 +17,10 @@ mistakenly imported into a "real" ingestion path.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import random
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -164,6 +166,64 @@ def generate(
     return aws_records, k8s_records
 
 
+def run_live(
+    rng: random.Random,
+    out_dir: Path,
+    inject: str,
+    interval_seconds: float,
+    attack_every_seconds: float,
+) -> None:
+    """Run forever, appending one benign record per source every
+    `interval_seconds` and cycling through the requested attack
+    scenario(s) every `attack_every_seconds` -- this is what gives the
+    docker-compose demo (Milestone 5) a genuinely live-growing file for
+    the engine's `follow_ndjson` to tail, rather than a static batch.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # This directory is a shared Docker volume (see docker-compose.yml):
+    # whichever container's process creates it first determines its
+    # owner, and the engine container runs as a non-root user. World-
+    # writable is the simplest way to make startup order-independent
+    # without matching UIDs across images -- acceptable for a local,
+    # single-host demo; a real deployment wouldn't share a writable
+    # filesystem between services at all (see README).
+    out_dir.chmod(0o777)
+    aws_path = out_dir / "cloudtrail.ndjson"
+    k8s_path = out_dir / "k8s_audit.ndjson"
+    aws_path.touch()
+    k8s_path.touch()
+
+    scenarios = {"assume_role_chain", "privileged_pod", "open_egress"}
+    active = scenarios if inject == "all" else ({inject} if inject != "none" else set())
+    attack_cycle = itertools.cycle(sorted(active)) if active else None
+
+    next_attack_at = time.monotonic() + attack_every_seconds
+    print(f"[generator] live mode: writing to {out_dir}, injecting {active or 'nothing'}")
+    while True:
+        now = datetime.now(UTC)
+        with aws_path.open("a") as handle:
+            handle.write(json.dumps(benign_aws_record(rng, now)) + "\n")
+        with k8s_path.open("a") as handle:
+            handle.write(json.dumps(benign_k8s_record(rng, now)) + "\n")
+
+        if attack_cycle is not None and time.monotonic() >= next_attack_at:
+            kind = next(attack_cycle)
+            print(f"[generator] injecting attack scenario: {kind}")
+            if kind == "assume_role_chain":
+                with aws_path.open("a") as handle:
+                    for record in inject_assume_role_chaining(rng, now):
+                        handle.write(json.dumps(record) + "\n")
+            elif kind == "open_egress":
+                with aws_path.open("a") as handle:
+                    handle.write(json.dumps(inject_open_egress(rng, now)) + "\n")
+            elif kind == "privileged_pod":
+                with k8s_path.open("a") as handle:
+                    handle.write(json.dumps(inject_privileged_pod(rng, now)) + "\n")
+            next_attack_at = time.monotonic() + attack_every_seconds
+
+        time.sleep(interval_seconds)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=42)
@@ -175,9 +235,21 @@ def main() -> None:
         default="all",
     )
     parser.add_argument("--out-dir", type=Path, default=Path("data/samples"))
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="run forever, appending records at a steady rate instead of writing one static batch",
+    )
+    parser.add_argument("--interval-seconds", type=float, default=2.0)
+    parser.add_argument("--attack-every-seconds", type=float, default=45.0)
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
+
+    if args.live:
+        run_live(rng, args.out_dir, args.inject, args.interval_seconds, args.attack_every_seconds)
+        return
+
     start = datetime(2026, 9, 17, 9, 0, 0, tzinfo=UTC)
     aws_records, k8s_records = generate(
         rng, args.benign_aws_count, args.benign_k8s_count, args.inject, start
