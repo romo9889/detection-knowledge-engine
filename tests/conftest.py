@@ -97,3 +97,101 @@ def k8s_pod_record(
         "requestReceivedTimestamp": t.isoformat(),
         "stageTimestamp": t.isoformat(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Fixtures for the knowledge / AI / API layers (Milestones 6-9).
+#
+# Every one of these is in-memory and offline: no SQLite file is written, no
+# model is contacted, no port is bound. A test suite that needed a running
+# Ollama would be a test suite nobody runs.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def knowledge_store():  # type: ignore[no-untyped-def]
+    """An empty, in-memory knowledge base."""
+    from detection_engine.knowledge.db import Database
+    from detection_engine.knowledge.repository import KnowledgeStore
+
+    store = KnowledgeStore(Database(":memory:"))
+    yield store
+    store.db.close()
+
+
+@pytest.fixture
+def seeded_store(knowledge_store):  # type: ignore[no-untyped-def]
+    """Knowledge base with the shipped playbooks, contacts and articles."""
+    from detection_engine.knowledge.seed import seed_knowledge_base
+
+    seed_knowledge_base(knowledge_store)
+    return knowledge_store
+
+
+@pytest.fixture
+def sample_alert():  # type: ignore[no-untyped-def]
+    """An Alert as the rule engine would emit it for the K8s rule."""
+    from datetime import UTC, datetime
+
+    from detection_engine.models.alert import Alert
+    from detection_engine.models.common import LogSource, NormalizedEvent, Severity
+
+    event = NormalizedEvent(
+        event_id="evt-1",
+        timestamp=datetime(2026, 11, 26, 10, 0, tzinfo=UTC),
+        source=LogSource.K8S_AUDIT,
+        actor="system:serviceaccount:default:compromised-sa",
+        source_ip="10.0.0.5",
+        action="k8s:pods:create",
+        resource="default/pods/innocuous-looking-pod",
+        raw={"verb": "create", "objectRef": {"resource": "pods"}},
+    )
+    return Alert(
+        rule_id="k8s_privileged_pod_creation",
+        rule_title="Privileged Pod, HostPath Mount, or Cluster-Admin Binding Created",
+        severity=Severity.HIGH,
+        mitre_techniques=["T1610", "T1611"],
+        description="Detects creation of a privileged Pod.",
+        matched_event=event,
+        context={},
+        tags=["privilege_escalation", "container_escape"],
+    )
+
+
+@pytest.fixture
+def api_client(tmp_path):  # type: ignore[no-untyped-def]
+    """A TestClient over the full API, backed by an in-memory database.
+
+    Uses the template (no-model) LLM so assistant endpoints are exercised
+    deterministically and without a network call.
+    """
+    from fastapi.testclient import TestClient
+
+    from detection_engine.ai.llm import TemplateClient
+    from detection_engine.api.app import create_app
+    from detection_engine.api.deps import build_state
+
+    rules_target = tmp_path / "rules"
+    rules_target.mkdir()
+    for src in RULES_DIR.rglob("*.yml"):
+        (rules_target / src.name).write_text(src.read_text())
+
+    state = build_state(
+        db_path=":memory:",
+        rules_dir=rules_target,
+        data_dir=REPO_ROOT / "data" / "samples",
+        llm=TemplateClient(),
+    )
+    with TestClient(create_app(state)) as client:
+        yield client
+    state.store.db.close()
+
+
+@pytest.fixture
+def giver_headers() -> dict[str, str]:
+    return {"X-User-Name": "senior", "X-User-Role": "knowledge_giver"}
+
+
+@pytest.fixture
+def winner_headers() -> dict[str, str]:
+    return {"X-User-Name": "junior", "X-User-Role": "knowledge_winner"}

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detection &amp; Knowledge Engine</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+<header>
+  <h1>Detection &amp; Knowledge Engine</h1>
+  <span class="sub" id="health">connecting…</span>
+  <span class="spacer"></span>
+  <span class="pill det"><span class="dot"></span> rules decide</span>
+  <span class="pill ai"><span class="dot"></span> AI explains</span>
+  <span class="pill human"><span class="dot"></span> human acts</span>
+  <label class="sub" for="user-name">as</label>
+  <input id="user-name" value="rosa" size="8" title="Sent as X-User-Name">
+  <select id="user-role" title="Sent as X-User-Role">
+    <option value="knowledge_winner">Knowledge Winner (junior)</option>
+    <option value="knowledge_giver">Knowledge Giver (senior)</option>
+  </select>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-view="triage" aria-selected="true">Triage Dashboard</button>
+  <button role="tab" data-view="knowledge" aria-selected="false">Knowledge Hub</button>
+  <button role="tab" data-view="rules" aria-selected="false">Detection Rules</button>
+  <button role="tab" data-view="about" aria-selected="false">Architecture</button>
+</nav>
+
+<main>
+
+  <!-- ======================= TRIAGE ======================= -->
+  <section class="view" id="view-triage">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Overview</h2>
+        <div class="row">
+          <button id="btn-scan">Scan log files</button>
+          <button id="btn-refresh">Refresh</button>
+        </div>
+      </div>
+      <div class="stats" id="stats"></div>
+    </div>
+
+    <div class="split">
+      <div>
+        <div class="card">
+          <h2>Alerts</h2>
+          <div class="row" style="margin-bottom:9px">
+            <select id="filter-status">
+              <option value="">all statuses</option>
+              <option value="new">new</option>
+              <option value="triaged">triaged</option>
+              <option value="in_progress">in progress</option>
+              <option value="resolved">resolved</option>
+              <option value="false_positive">false positive</option>
+            </select>
+            <select id="filter-severity">
+              <option value="">all severities</option>
+              <option value="critical">critical</option>
+              <option value="high">high</option>
+              <option value="medium">medium</option>
+              <option value="low">low</option>
+            </select>
+          </div>
+          <div class="alert-list" id="alert-list"></div>
+        </div>
+      </div>
+
+      <div id="alert-detail">
+        <div class="card"><div class="empty">Select an alert to begin triage.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= KNOWLEDGE ======================= -->
+  <section class="view" id="view-knowledge" hidden>
+    <div class="card">
+      <h2>Search the knowledge base</h2>
+      <div class="row">
+        <input id="kb-search" placeholder="e.g. privileged pod containment" style="flex:1;min-width:220px">
+        <button id="btn-kb-search" class="primary">Search</button>
+      </div>
+      <p class="notice">This searches the same index the AI assistant retrieves from — whatever you
+        can find here is exactly what the model can see.</p>
+      <div id="kb-results"></div>
+    </div>
+
+    <div class="split">
+      <div>
+        <div class="card">
+          <h2>Playbooks <span class="pill det" style="float:right">Knowledge Giver writes</span></h2>
+          <div id="kb-playbooks"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>Wiki articles <span class="pill human" style="float:right">any role writes</span></h2>
+          <div id="kb-articles"></div>
+        </div>
+        <div class="card">
+          <h2>Contribute an article</h2>
+          <input id="art-title" placeholder="Title" style="width:100%;margin-bottom:7px">
+          <div class="row" style="margin-bottom:7px">
+            <select id="art-phase"><option value="">no phase</option></select>
+            <input id="art-tags" placeholder="tags, comma, separated" style="flex:1;min-width:160px">
+          </div>
+          <textarea id="art-body" rows="7" placeholder="What did you learn? Be specific enough that the next on-call can act on it."></textarea>
+          <div class="row" style="margin-top:8px">
+            <button id="btn-art-save" class="primary">Publish to the hub</button>
+            <span class="muted" id="art-msg"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= RULES ======================= -->
+  <section class="view" id="view-rules" hidden>
+    <div class="card">
+      <h2>Loaded detection rules</h2>
+      <p class="notice">These YAML rules are the <strong>only</strong> thing that decides whether an
+        event is an alert. No model participates in this decision.</p>
+      <div id="rules-list"></div>
+      <div id="rules-errors"></div>
+    </div>
+    <div class="card">
+      <h2>Validate or upload a rule</h2>
+      <div class="row" style="margin-bottom:7px">
+        <input id="rule-filename" placeholder="k8s/my_new_rule.yml" style="flex:1;min-width:200px">
+      </div>
+      <textarea id="rule-yaml" rows="12" class="mono" placeholder="Paste rule YAML here…"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="btn-rule-validate">Validate only</button>
+        <button id="btn-rule-upload" class="primary">Upload (Giver only)</button>
+        <button id="btn-rule-reload">Reload from disk</button>
+      </div>
+      <div id="rule-result"></div>
+    </div>
+  </section>
+
+  <!-- ======================= ABOUT ======================= -->
+  <section class="view" id="view-about" hidden>
+    <div class="card">
+      <h2>How this system is wired</h2>
+      <div id="arch-layers"></div>
+    </div>
+    <div class="card">
+      <h2>Guarantees</h2>
+      <p class="notice">Served from <code>/api/architecture</code> — the backend describes its own
+        constraints, so this page cannot drift out of date with the code.</p>
+      <ul id="arch-invariants"></ul>
+    </div>
+    <div class="card">
+      <h2>What the AI assistant may and may not do</h2>
+      <div id="arch-ai"></div>
+    </div>
+  </section>
+
+</main>
+
+<dialog id="action-dialog">
+  <h3 id="ad-title">Run action</h3>
+  <p class="muted" id="ad-desc" style="font-size:12.5px"></p>
+  <form id="ad-form" method="dialog"></form>
+  <p class="notice warn" id="ad-warn" hidden></p>
+  <div class="row" style="margin-top:14px;justify-content:flex-end">
+    <button id="ad-cancel">Cancel</button>
+    <button id="ad-run" class="action">Confirm &amp; run</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

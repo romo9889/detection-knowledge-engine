@@ -8,3 +8,6 @@ __pycache__/
 htmlcov/
 *.egg-info/
 data/samples/*.ndjson
+*.db
+*.db-wal
+*.db-shm

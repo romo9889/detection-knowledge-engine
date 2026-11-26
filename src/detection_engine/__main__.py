@@ -1,6 +1,12 @@
 """Container/CLI entrypoint: `python -m detection_engine` runs the
-streaming pipeline against ndjson files under DATA_DIR, alerting via
-stdout.
+streaming pipeline against ndjson files under DATA_DIR.
+
+Alerts go to stdout and, unless KB_PATH is empty, into the knowledge
+database -- which is the same file the API process reads, so a detection
+made here appears on the dashboard without the two processes talking to
+each other directly. SQLite in WAL mode supports exactly this one-writer /
+many-reader pattern, which is why the storage choice and the process
+layout fit together.
 
 Configuration is via environment variables rather than argparse flags:
 this is designed to run inside a container, where env vars (docker-compose
@@ -20,6 +26,7 @@ from detection_engine.models.common import LogSource
 from detection_engine.rules.loader import load_rules
 from detection_engine.rules.matcher import RuleEngine
 from detection_engine.sinks.console import console_sink
+from detection_engine.sinks.database import DatabaseSink
 
 
 def _wait_for_source_files(
@@ -55,6 +62,28 @@ def _wait_for_source_files(
     raise RuntimeError("source files never became available") from last_error
 
 
+def _build_sink() -> object:
+    """Choose the alert sink from the environment.
+
+    Defaults to persisting, because an alert that only ever reached stdout
+    cannot be triaged, assigned a phase, or learned from -- the entire
+    knowledge layer depends on alerts being durable. `KB_PATH=""` opts back
+    out to the original stdout-only behaviour for a pure-pipeline demo.
+    """
+    kb_path = os.environ.get("KB_PATH", "/app/data/knowledge.db")
+    if not kb_path:
+        return console_sink
+
+    from detection_engine.knowledge.db import Database
+    from detection_engine.knowledge.repository import KnowledgeStore
+    from detection_engine.knowledge.seed import seed_knowledge_base
+
+    store = KnowledgeStore(Database(kb_path))
+    seed_knowledge_base(store)
+    print(f"[engine] persisting alerts to {kb_path}")
+    return DatabaseSink(store)
+
+
 def main() -> None:
     rules_dir = Path(os.environ.get("RULES_DIR", "/app/rules"))
     data_dir = Path(os.environ.get("DATA_DIR", "/app/data/samples"))
@@ -73,8 +102,9 @@ def main() -> None:
     _wait_for_source_files(sources)
 
     engine = RuleEngine(rules)
+    sink = _build_sink()
     print(f"[engine] tailing {[str(p) for p in sources.values()]} (poll={poll_interval}s)")
-    asyncio.run(run_pipeline(sources, engine, console_sink, poll_interval))
+    asyncio.run(run_pipeline(sources, engine, sink, poll_interval))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

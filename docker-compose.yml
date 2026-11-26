@@ -1,4 +1,6 @@
 services:
+  # Writes a continuous stream of benign CloudTrail / K8s audit records and
+  # periodically injects one attack scenario per detection rule.
   log-generator:
     build:
       context: .
@@ -11,6 +13,8 @@ services:
     volumes:
       - log-data:/app/data/samples
 
+  # Layer 1: the deterministic detection engine. Tails both log files and
+  # writes every match into the shared knowledge database.
   engine:
     build:
       context: .
@@ -19,15 +23,50 @@ services:
       - log-generator
     environment:
       POLL_INTERVAL_SECONDS: "0.5"
+      KB_PATH: /app/kb/knowledge.db
     volumes:
-      # Not mounted read-only: the engine's entrypoint touch()es these
+      # Not mounted read-only: the engine's entrypoint touch()es the log
       # files into existence if the generator hasn't created them yet
       # (compose `depends_on` only waits for container start, not file
-      # readiness). It never writes content, only reads -- but a
-      # read-only mount would make that touch() race-fail on a slow
-      # generator startup, so this is a deliberate, documented choice
-      # over the "cleaner-looking" :ro.
+      # readiness).
       - log-data:/app/data/samples
+      # Separate volume, deliberately. The log volume is first written by
+      # the root-running generator; the knowledge database is written by
+      # the non-root engine. Keeping them apart means each volume is
+      # initialized by a container with the right ownership, instead of
+      # the engine inheriting a root-owned directory it cannot write to.
+      - kb-data:/app/kb
+
+  # Layers 1b-4: REST control plane, knowledge layer, AI assistant and the
+  # web UI. Reads the same SQLite file the engine writes -- SQLite's WAL
+  # mode is built for exactly this one-writer / many-reader split, which is
+  # why no message broker is needed between the two processes.
+  api:
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      - engine
+    entrypoint: ["python", "-m", "detection_engine.server"]
+    environment:
+      API_HOST: "0.0.0.0"
+      API_PORT: "8000"
+      KB_PATH: /app/kb/knowledge.db
+      # The assistant degrades to a deterministic, model-free summary when
+      # no Ollama instance is reachable, so the stack is fully usable out
+      # of the box. To enable the LLM, run Ollama on the host and set:
+      #   AI_ENABLED: "true"
+      #   OLLAMA_HOST: "http://host.docker.internal:11434"
+      AI_ENABLED: "false"
+      # Remediation actions print the command they would run instead of
+      # running it. Opt in explicitly -- never the default.
+      ACTIONS_DRY_RUN: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - log-data:/app/data/samples
+      - kb-data:/app/kb
 
 volumes:
   log-data:
+  kb-data:

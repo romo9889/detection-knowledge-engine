@@ -1,15 +1,44 @@
-# Automated Detection as Code: CloudTrail & Kubernetes Audit Log Engine
+# Detection & Knowledge Engine
 
-A small, from-scratch detection engine that ingests streaming AWS CloudTrail
-and Kubernetes audit logs (ndjson) and matches them against Sigma-inspired,
-YAML-authored detection rules — including stateful, cross-event correlation
-(e.g. "3 distinct IAM roles assumed by one identity within 5 minutes").
+A local, from-scratch security detection platform built on one rule:
 
-Built as a portfolio project to demonstrate detection-engineering judgment,
-not just working code: every non-obvious design choice below is deliberate,
-and the trade-offs and known limitations are stated rather than hidden.
+> **Deterministic logic decides. AI explains. A human acts.**
 
-## Architecture
+It ingests streaming AWS CloudTrail and Kubernetes audit logs, matches them
+against Sigma-inspired YAML rules (including stateful cross-event
+correlation), maps each alert onto a structured incident-response process,
+and uses a *local* LLM to explain the alert — without ever letting that
+model decide whether something is malicious or execute a response.
+
+Built as a portfolio project to demonstrate detection-engineering judgment:
+every non-obvious design choice is deliberate, and the trade-offs and known
+limitations are stated rather than hidden.
+
+```sh
+docker compose up --build     # → http://localhost:8000
+```
+
+## The four layers
+
+| Layer | What it does | The constraint |
+|---|---|---|
+| **1 · Detection** | YAML rules over normalized log events | 100% deterministic — no model involved |
+| **1b · API** | 28 REST endpoints + role-based access | Every capability is scriptable |
+| **2 · Knowledge** | Playbooks, incident phases, contacts, wiki | Each alert joins to its playbook by `rule_id` |
+| **3 · AI (RAG)** | Summarises an alert from retrieved documents | Read-only; cannot decide or execute |
+| **4 · Frontend** | Triage dashboard, knowledge hub, action panel | Remediation needs a human click |
+
+The AI boundary is enforced by the import graph, not by policy: the `ai`
+package imports neither `actions` nor `subprocess`, and
+[`tests/unit/test_ai_boundary.py`](tests/unit/test_ai_boundary.py) asserts
+that on every run.
+
+> **Full architecture documentation, with diagrams, is in
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — that is the document to
+> read (or present) first. The sections below cover the detection core in
+> depth.
+
+## Detection core
 
 ```mermaid
 flowchart LR
@@ -48,7 +77,11 @@ Each box maps to a real module: `ingestion/readers.py` (`follow_ndjson`),
 `ingestion/pipeline.py` (`merge_streams`, `run_pipeline`), `models/`
 (schemas + normalization), `rules/` (loader, condition parser, field-path
 matcher, `RuleEngine`), `state/window.py` (`SlidingWindowStore`),
-`sinks/console.py`.
+`sinks/` (console + database).
+
+Alerts are written to a SQLite knowledge database, which the API process
+reads — that is how a live detection appears on the dashboard without the
+two processes talking to each other directly.
 
 ## Repository layout
 
@@ -58,7 +91,8 @@ matcher, `RuleEngine`), `state/window.py` (`SlidingWindowStore`),
 ├── docker-compose.yml          # log-generator + engine, sharing a volume
 ├── pyproject.toml
 ├── src/detection_engine/
-│   ├── __main__.py             # container/CLI entrypoint (env-var configured)
+│   ├── __main__.py             # streaming engine entrypoint (env-var configured)
+│   ├── server.py               # API + web UI entrypoint
 │   ├── models/                 # Pydantic v2: CloudTrailEvent, K8sAuditEvent,
 │   │                           # NormalizedEvent, Alert
 │   ├── rules/                  # schema.py, condition.py (recursive-descent
@@ -69,32 +103,51 @@ matcher, `RuleEngine`), `state/window.py` (`SlidingWindowStore`),
 │   ├── state/window.py         # SlidingWindowStore (lateness-tolerant)
 │   ├── ingestion/               # readers.py (batch + tail -f), pipeline.py
 │   │                           # (async multi-source fan-in)
-│   └── sinks/console.py
+│   ├── sinks/                  # console.py, database.py
+│   ├── knowledge/              # Layer 2: phases.py (IR lifecycle), models.py,
+│   │                           # db.py (SQLite + FTS5), repository.py, seed.py
+│   ├── ai/                     # Layer 3: retriever.py (RAG), llm.py (Ollama +
+│   │                           # model-free fallback), assistant.py
+│   ├── actions/registry.py     # closed allow-list of remediation commands
+│   ├── api/                    # Layer 1b: app.py, deps.py, security.py (RBAC),
+│   │                           # routers/{alerts,rules,knowledge,assistant,actions}
+│   └── web/                    # Layer 4: index.html, app.js, styles.css
 ├── rules/                      # the actual detection content (YAML, not code)
 │   ├── aws/aws_sts_assume_role_chaining.yml
 │   ├── k8s/k8s_privileged_pod_creation.yml
 │   └── network/anomalous_outbound_egress.yml
 ├── scripts/generate_synthetic_logs.py   # seeded benign + injectable-attack data
-├── tests/                      # 102 tests, 99% coverage of detection_engine
-└── data/samples/               # generated ndjson lands here (gitignored)
+├── docs/ARCHITECTURE.md        # the living architecture document
+├── tests/                      # 238 tests, 96% coverage of detection_engine
+└── data/                       # generated ndjson + knowledge.db (gitignored)
 ```
 
 ## Quickstart
 
-### Docker Compose (recommended — see the whole pipeline run)
+### Docker Compose (recommended — the whole system)
 
 ```sh
 docker compose up --build
 ```
 
-This starts two containers sharing a Docker volume: `log-generator` writes a
-continuous stream of benign CloudTrail/K8s audit records and, every 45s,
-cycles through one injected attack scenario per rule; `engine` tails both
-files and prints each `Alert` as JSON. Watch it live:
+Three containers: `log-generator` writes a continuous stream of benign
+CloudTrail/K8s audit records and, every 45s, cycles through one injected
+attack scenario per rule; `engine` tails both files and persists each match;
+`api` serves the REST control plane and the web UI.
+
+- **Dashboard:** http://localhost:8000
+- **API docs:** http://localhost:8000/docs
 
 ```sh
-docker compose logs -f engine
+docker compose logs -f engine     # watch detections as they happen
 ```
+
+The AI assistant runs in model-free mode by default and still produces a
+useful (deterministic) summary. To use a real LLM, run `ollama serve` on the
+host and set `AI_ENABLED=true` plus
+`OLLAMA_HOST=http://host.docker.internal:11434` on the `api` service.
+Remediation actions are **dry-run by default** — they print the command they
+would run.
 
 Tear down (including the shared volume, so the next run starts clean):
 
@@ -108,21 +161,39 @@ docker compose down -v
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest                       # 102 tests
+pytest                       # 238 tests
 ruff check src tests scripts
 mypy --strict src/detection_engine
 ```
 
-### Run the engine locally, without Docker
+### Run locally, without Docker
 
 ```sh
 python scripts/generate_synthetic_logs.py --out-dir data/samples --inject all
+
+# the API + dashboard (http://localhost:8000)
+RULES_DIR=rules DATA_DIR=data/samples python -m detection_engine.server
+
+# and/or the streaming engine, in another terminal
 RULES_DIR=rules DATA_DIR=data/samples POLL_INTERVAL_SECONDS=1 python -m detection_engine
 ```
 
-(or, after `pip install -e .`, the equivalent `detection-engine` console
-script.) Re-run the generator with `--live` to keep appending instead of
-writing one static batch.
+(or, after `pip install -e .`, the console scripts `detection-api` and
+`detection-engine`.) Re-run the generator with `--live` to keep appending
+instead of writing one static batch. Press **Scan log files** in the
+dashboard to replay a static batch through the engine.
+
+### Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RULES_DIR` | `rules` | Directory of detection-rule YAML |
+| `DATA_DIR` | `data/samples` | Directory holding the ndjson log files |
+| `KB_PATH` | `data/knowledge.db` | Knowledge database; empty = stdout-only engine |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | API bind address |
+| `AI_ENABLED` | `true` | `false` forces the model-free summariser |
+| `OLLAMA_HOST` / `OLLAMA_MODEL` | `localhost:11434` / `llama3.2` | Local LLM |
+| `ACTIONS_DRY_RUN` | `true` | `false` really executes remediation commands |
 
 ## Threat model
 
@@ -281,15 +352,30 @@ Stated explicitly rather than discovered by a user:
 ## Testing
 
 ```sh
-pytest                                          # 102 tests
-pytest --cov=detection_engine --cov-report=term-missing   # 99% coverage
+pytest                                          # 238 tests
+pytest --cov=detection_engine --cov-report=term-missing   # 96% coverage
 ```
 
-Coverage includes: schema validation edge cases (sparse identities, alias
-overrides, unknown-field tolerance), condition-parser syntax errors and
-precedence, field-path resolution including nested `[]` flattening,
-sliding-window eviction and out-of-order/lateness handling, per-file rule
-load isolation (a malformed rule or a YAML deserialization attack must not
-take down the other rules), and a high-volume (5,000-event) batch integration
-test asserting exactly the expected true positives with zero false
-positives from benign background traffic.
+The suite runs fully offline: in-memory SQLite, no server, no model.
+
+Detection-core coverage: schema validation edge cases, condition-parser
+syntax errors and precedence, field-path resolution including nested `[]`
+flattening, sliding-window eviction and out-of-order/lateness handling,
+per-file rule load isolation (a malformed rule or a YAML deserialization
+attack must not take down the others), and a high-volume (5,000-event) batch
+integration test asserting exactly the expected true positives with zero
+false positives.
+
+The upper layers add tests that assert **capabilities are absent**, which is
+the part most likely to rot silently:
+
+- [`test_ai_boundary.py`](tests/unit/test_ai_boundary.py) — walks the import
+  graph to prove the `ai` package cannot reach `actions` or `subprocess`;
+  checks that `AssistantResponse` has nowhere to put a verdict; checks that
+  `execute_action` has exactly one caller.
+- [`test_actions.py`](tests/unit/test_actions.py) — shell metacharacters in
+  a parameter stay one literal argv element; unknown actions and unknown
+  parameters are rejected; dry-run is the default.
+- [`test_api.py`](tests/integration/test_api.py) — RBAC in both directions, a
+  rule that fails validation is never written to disk, and one full pass
+  through detect → triage → contain → document → retrieve.
