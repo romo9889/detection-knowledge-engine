@@ -52,17 +52,23 @@ services:
       API_HOST: "0.0.0.0"
       API_PORT: "8000"
       KB_PATH: /app/kb/knowledge.db
-      # The assistant degrades to a deterministic, model-free summary when
-      # no Ollama instance is reachable, so the stack is fully usable out
-      # of the box. To enable the LLM, run Ollama on the host and set:
-      #   AI_ENABLED: "true"
-      #   OLLAMA_HOST: "http://host.docker.internal:11434"
-      AI_ENABLED: "false"
+      # The assistant talks to an Ollama instance running on the *host*,
+      # reached through Docker's host gateway. If it is not running the
+      # assistant degrades to a deterministic, model-free summary rather
+      # than failing, so the stack works either way -- set AI_ENABLED to
+      # "false" to force the model-free path.
+      AI_ENABLED: "true"
+      OLLAMA_HOST: "http://host.docker.internal:11434"
+      OLLAMA_MODEL: "llama3.2"
       # Remediation actions print the command they would run instead of
       # running it. Opt in explicitly -- never the default.
       ACTIONS_DRY_RUN: "true"
     ports:
       - "8000:8000"
+    # host.docker.internal resolves to the host on Docker Desktop; this
+    # extra_hosts entry makes it work on plain Linux Docker too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - log-data:/app/data/samples
       - kb-data:/app/kb
