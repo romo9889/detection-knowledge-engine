@@ -1,22 +1,45 @@
 # Detection & Knowledge Engine
 
-A local, from-scratch security detection platform built on one rule:
+[![CI](https://github.com/romo9889/detection-knowledge-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/romo9889/detection-knowledge-engine/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+![Tests](https://img.shields.io/badge/tests-238-brightgreen.svg)
+![Coverage](https://img.shields.io/badge/coverage-96%25-brightgreen.svg)
+![mypy](https://img.shields.io/badge/mypy-strict-blue.svg)
+
+A local security detection platform that pairs a **deterministic** rule engine
+with a **local LLM**, built on one rule:
 
 > **Deterministic logic decides. AI explains. A human acts.**
 
-It ingests streaming AWS CloudTrail and Kubernetes audit logs, matches them
-against Sigma-inspired YAML rules (including stateful cross-event
-correlation), maps each alert onto a structured incident-response process,
-and uses a *local* LLM to explain the alert — without ever letting that
+It streams AWS CloudTrail and Kubernetes audit logs, matches them against
+Sigma-inspired YAML rules (including stateful cross-event correlation), maps
+every alert onto a structured incident-response process, and uses a local LLM
+to explain the alert to a junior on-call engineer — without ever letting that
 model decide whether something is malicious or execute a response.
-
-Built as a portfolio project to demonstrate detection-engineering judgment:
-every non-obvious design choice is deliberate, and the trade-offs and known
-limitations are stated rather than hidden.
 
 ```sh
 docker compose up --build     # → http://localhost:8000
 ```
+
+![Triage dashboard](docs/images/triage-dashboard.png)
+
+---
+
+## Why this project exists
+
+Plenty of "AI for security" demos let a language model decide what is
+malicious. That is the wrong place for a model: the verdict needs to be
+reproducible, auditable and testable, and a model is none of those things.
+
+This project puts the model where it genuinely helps — **compressing the gap
+between an alert firing and a junior engineer understanding it** — while the
+decision and the execution stay deterministic and human-owned.
+
+The interesting engineering is in the *boundaries*, so that is what the tests
+assert most heavily.
+
+---
 
 ## The four layers
 
@@ -28,15 +51,66 @@ docker compose up --build     # → http://localhost:8000
 | **3 · AI (RAG)** | Summarises an alert from retrieved documents | Read-only; cannot decide or execute |
 | **4 · Frontend** | Triage dashboard, knowledge hub, action panel | Remediation needs a human click |
 
-The AI boundary is enforced by the import graph, not by policy: the `ai`
+The AI boundary is enforced by the **import graph**, not by policy: the `ai`
 package imports neither `actions` nor `subprocess`, and
-[`tests/unit/test_ai_boundary.py`](tests/unit/test_ai_boundary.py) asserts
-that on every run.
+[`tests/unit/test_ai_boundary.py`](tests/unit/test_ai_boundary.py) walks the
+AST on every test run to prove it. A prompt instruction can be ignored by a
+model; a missing import cannot.
+
+### The AI assistant: grounded, cited, and optional
+
+![AI assistant panel](docs/images/ai-assistant.png)
+
+Every summary lists the documents it was built from, and
+`GET /api/assistant/prompt/{id}` returns the **exact prompt** the model
+received — so "what was the AI allowed to see?" is answerable without reading
+Python.
+
+If no model is running, the assistant falls back to a deterministic summary
+assembled from the same retrieved documents. **The AI is an accelerant, not a
+dependency** — any design where a model outage blocks incident response has
+put the model in the wrong place. It also means the test suite needs no model.
+
+### Remediation stays with the human
+
+![Playbook with action buttons](docs/images/playbook-actions.png)
+
+Playbook steps that map to an action render a button. Clicking one opens a
+confirmation dialog; the command is built as an **argv list run without a
+shell**, so a parameter containing `; rm -rf /` stays one literal argument.
+Dry-run is the default, destructive actions require a senior role, and every
+execution is attributed in an append-only log.
 
 > **Full architecture documentation, with diagrams, is in
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — that is the document to
 > read (or present) first. The sections below cover the detection core in
 > depth.
+
+## If you're reviewing this code
+
+Start here — these are the files where the actual decisions live:
+
+| Read this | Because |
+|---|---|
+| [`rules/condition.py`](src/detection_engine/rules/condition.py) | A recursive-descent parser for the rule `condition:` grammar. Rule content is untrusted input, so there is no `eval()` — the matcher can only ever do what the grammar allows. |
+| [`state/window.py`](src/detection_engine/state/window.py) | Correlation that tolerates out-of-order events via a per-key watermark. The naive deque version worked only while events arrived sorted, which stopped being true once two sources were merged. |
+| [`ai/retriever.py`](src/detection_engine/ai/retriever.py) | Two-tier retrieval: an **exact** `rule_id` join for the playbook, fuzzy search only for supporting material. The comments explain why exactly one of those tiers is allowed to be fuzzy. |
+| [`actions/registry.py`](src/detection_engine/actions/registry.py) | A closed allow-list. Commands are argv lists, never strings; parameters are declared and validated; dry-run is the default. |
+| [`tests/unit/test_ai_boundary.py`](tests/unit/test_ai_boundary.py) | Tests that assert a capability is **absent** — the kind most likely to rot silently. |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The whole system in diagrams, including what is deliberately *not* built. |
+
+Two habits visible throughout, which matter more to me than any single feature:
+
+- **Trade-offs are written down where the code makes them**, not summarised
+  afterwards. Where a cheaper design was rejected, the comment says what was
+  rejected and why.
+- **Limitations are stated rather than discovered.** The header-based roles
+  are not authentication, FTS5 is not semantic search, and correlation state
+  does not survive a restart — all of that is in
+  [§12 of the architecture doc](docs/ARCHITECTURE.md#12-known-limitations)
+  rather than left for a reviewer to find.
+
+---
 
 ## Detection core
 

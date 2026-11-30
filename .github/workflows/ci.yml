@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: lint · types · tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the floor declared in pyproject; 3.13 guards against
+        # breakage on newer runtimes.
+        python-version: ["3.11", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check src tests scripts
+
+      - name: Type check (mypy --strict)
+        run: mypy --strict src/detection_engine
+
+      - name: Tests
+        run: pytest --cov=detection_engine --cov-report=term-missing --cov-fail-under=90
+
+  rules:
+    name: detection rules validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e .
+      # Detection content is an artifact in its own right: a rule that no
+      # longer parses is a silent gap in coverage, so the build fails on it
+      # rather than the engine quietly loading one rule fewer.
+      - name: Every rule in rules/ must load cleanly
+        run: |
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          from detection_engine.rules.loader import load_rules
+
+          rules, errors = load_rules(Path("rules"))
+          for error in errors:
+              print(f"::error file={error.path}::{error.message}")
+          print(f"loaded {len(rules)} rule(s), {len(errors)} error(s)")
+          sys.exit(1 if errors else 0)
+          PY
+
+  docker:
+    name: docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

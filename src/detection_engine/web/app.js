@@ -60,6 +60,14 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/* `node.replaceChildren(a, b, c)` stringifies a null child into the literal
+ * text "null" -- unlike el(), which filters them. Several render functions
+ * build their children with conditionals, so they go through here instead
+ * of calling replaceChildren directly. */
+function mount(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 function toast(message, isError = false) {
   const t = $('#toast');
   t.textContent = message;
@@ -149,7 +157,7 @@ async function selectAlert(alertId) {
 
   const ctx = await api(`/api/alerts/${alertId}/context`);
   const incident = await api(`/api/alerts/${alertId}/incident`);
-  detail.replaceChildren(
+  mount(detail,
     renderAlertCard(ctx.alert),
     renderPhases(ctx.alert, ctx.phases),
     renderAiCard(alertId),
@@ -219,7 +227,7 @@ function renderAiCard(alertId) {
     body.replaceChildren(el('div', { class: 'empty', text: 'Retrieving documents…' }));
     try {
       const r = await api(`/api/assistant/explain/${alertId}`, { method: 'POST' });
-      body.replaceChildren(
+      mount(body,
         r.degraded
           ? el('p', { class: 'notice warn' },
               `No language model is running, so this is the deterministic summary assembled directly from the retrieved documents${r.error ? ` (${r.error})` : ''}. Content is identical; only the phrasing is mechanical.`)
@@ -357,7 +365,7 @@ async function loadActionLog(alertId) {
     const entries = await api(`/api/actions/log?alert_id=${alertId}`);
     const target = $('#action-log');
     if (!target) return;
-    target.replaceChildren(
+    mount(target,
       el('h2', { text: `Actions executed on this alert (${entries.length})` }),
       entries.length
         ? el('div', {}, ...entries.map((e) => el('div', { style: 'padding:5px 0;font-size:12.5px' },
@@ -452,7 +460,7 @@ $('#btn-kb-search').addEventListener('click', async () => {
   const q = $('#kb-search').value.trim();
   if (q.length < 2) return;
   const r = await api(`/api/knowledge/search?q=${encodeURIComponent(q)}`);
-  $('#kb-results').replaceChildren(
+  mount($('#kb-results'),
     r.results.length
       ? el('div', { class: 'citations', style: 'margin-top:10px' },
           ...r.results.map((h) => el('div', { class: 'citation' },
@@ -500,7 +508,7 @@ async function loadRules() {
             el('ul', {}, ...r.falsepositives.map((f) => el('li', { class: 'muted', text: f }))))
         : null)));
 
-  $('#rules-errors').replaceChildren(
+  mount($('#rules-errors'),
     data.load_errors.length
       ? el('div', { class: 'notice warn' },
           `${data.load_errors.length} rule file(s) failed to load — these are detection gaps: `
@@ -559,7 +567,7 @@ async function loadArchitecture() {
 
   $('#arch-invariants').replaceChildren(...arch.invariants.map((i) => el('li', { text: i })));
 
-  $('#arch-ai').replaceChildren(
+  mount($('#arch-ai'),
     el('div', { class: 'row', style: 'gap:18px;align-items:flex-start' },
       el('div', { style: 'flex:1;min-width:220px' },
         el('div', { class: 'ph', style: 'color:var(--det)', text: 'Can' }),
