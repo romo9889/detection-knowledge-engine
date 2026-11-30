@@ -206,3 +206,78 @@ def test_ollama_availability_check_survives_a_network_error(monkeypatch) -> None
 
     monkeypatch.setattr(httpx, "get", boom)
     assert OllamaClient().available() is False
+
+
+# ---------------------------------------------------------------------------
+# Regression: the model invented precedent that did not exist.
+#
+# Observed output: "There is a precedent from past incidents (T1610 and
+# T1611)..." -- those are the alert's MITRE technique IDs, not incidents.
+#
+# Root cause was prompt design, not sampling: the preamble asked for a
+# precedent section unconditionally, while the context block said nothing
+# at all when there was no history. Asked to write a section with no data
+# for it, the model filled the gap from the nearest identifier-shaped text.
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_states_explicitly_when_there_is_no_history(seeded_store, sample_alert) -> None:
+    """Absence must be stated, not implied by omission."""
+    stored = seeded_store.alerts.save(sample_alert)
+    prompt = build_prompt(ContextRetriever(seeded_store).retrieve(stored))
+
+    assert "Similar past incidents: none recorded for this rule yet." in prompt
+
+
+def test_prompt_labels_mitre_ids_so_they_cannot_read_as_incidents(
+    seeded_store, sample_alert
+) -> None:
+    stored = seeded_store.alerts.save(sample_alert)
+    prompt = build_prompt(ContextRetriever(seeded_store).retrieve(stored))
+
+    assert "MITRE ATT&CK techniques (classification of this alert, not past incidents)" in prompt
+    # The bare, ambiguous label is what made the two conflatable.
+    assert "\nMITRE: " not in prompt
+
+
+def test_prompt_forbids_inventing_precedent(seeded_store, sample_alert) -> None:
+    stored = seeded_store.alerts.save(sample_alert)
+    prompt = build_prompt(ContextRetriever(seeded_store).retrieve(stored))
+
+    assert "Do NOT invent precedent" in prompt
+    assert "they are not" in prompt and "past incidents" in prompt
+    # The precedent section must be conditional, not unconditional.
+    assert "ONLY if entries appear" in prompt
+
+
+def test_prompt_lists_real_history_when_it_exists(seeded_store, sample_alert) -> None:
+    """The conditional must not suppress genuine precedent."""
+    seeded_store.incidents.upsert(
+        Incident(
+            id="inc_real",
+            alert_id="older-alert",
+            rule_id="k8s_privileged_pod_creation",
+            title="Helm chart shipped privileged: true",
+            phase=IncidentPhase.POST_INCIDENT,
+            status=AlertStatus.RESOLVED,
+            notes="Chart default, not an attacker.",
+        )
+    )
+    stored = seeded_store.alerts.save(sample_alert)
+    prompt = build_prompt(ContextRetriever(seeded_store).retrieve(stored))
+
+    assert "Helm chart shipped privileged" in prompt
+    assert "none recorded for this rule yet" not in prompt
+
+
+def test_mitre_ids_never_appear_inside_the_history_line(seeded_store, sample_alert) -> None:
+    """The specific confusion, pinned: whatever follows 'Similar past
+    incidents:' must never be the alert's technique IDs."""
+    stored = seeded_store.alerts.save(sample_alert)
+    prompt = build_prompt(ContextRetriever(seeded_store).retrieve(stored))
+
+    history_line = next(
+        line for line in prompt.splitlines() if line.startswith("Similar past incidents:")
+    )
+    for technique in stored.mitre_techniques:
+        assert technique not in history_line

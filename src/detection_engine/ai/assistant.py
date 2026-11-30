@@ -44,12 +44,20 @@ Rules you must follow:
 - Do NOT assess whether the event is truly malicious or a false positive.
 - Do NOT invent containment steps. Only describe steps that appear in the
   provided documents.
+- Do NOT invent precedent. "Past incidents" means ONLY entries explicitly
+  listed under "Similar past incidents" below. MITRE ATT&CK technique IDs
+  (T1234-style) are classification labels for THIS alert -- they are not
+  past incidents and must never be described as precedent.
 - If the documents do not answer something, say so plainly instead of guessing.
 - Refer to the documents by their titles so the reader can verify you.
 - Be concise: at most 150 words. Plain language, no bullet-point padding.
 
-Write: (1) one sentence on what the alert means, (2) the documented first
-containment step, (3) any relevant precedent from past incidents.
+Write:
+(1) one sentence on what the alert means;
+(2) the documented first containment step;
+(3) relevant precedent -- but ONLY if entries appear under "Similar past
+    incidents" below. If it says none are recorded, omit this entirely
+    rather than substituting anything else.
 """
 
 
@@ -153,7 +161,14 @@ def build_prompt(context: AlertContext) -> str:
         f"Action: {event.get('action', 'unknown')}",
         f"Resource: {event.get('resource', 'n/a')}",
         f"Source: {event.get('source', 'unknown')}",
-        f"MITRE: {', '.join(alert.mitre_techniques) or 'none recorded'}",
+        # Spelled out, not just "MITRE:". These IDs sit a few lines above the
+        # context block, and an unlabelled list of identifiers next to a
+        # request for "precedent" is an invitation to conflate the two --
+        # which is exactly what a model did before this was made explicit.
+        (
+            "MITRE ATT&CK techniques (classification of this alert, not past "
+            f"incidents): {', '.join(alert.mitre_techniques) or 'none recorded'}"
+        ),
     ]
     if alert.context:
         lines.append(f"Correlation evidence: {alert.context}")
@@ -208,6 +223,13 @@ def _template_summary(context: AlertContext) -> str:
             f"{i.title} ({i.created_at.date().isoformat()})" for i in context.past_incidents
         )
         parts.append(f"\nSimilar past incidents: {previous}")
+    else:
+        # Say "none" rather than omitting the section. A prompt that asks for
+        # precedent while silently leaving out the data for it invites the
+        # model to fill the gap from whatever else is nearby.
+        parts.append(
+            "\nSimilar past incidents: none recorded for this rule yet."
+        )
 
     if context.contacts:
         who = ", ".join(f"{c.display_name} via {c.channel}" for c in context.contacts[:3])
