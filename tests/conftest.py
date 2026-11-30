@@ -159,7 +159,40 @@ def sample_alert():  # type: ignore[no-untyped-def]
 
 
 @pytest.fixture
-def api_client(tmp_path):  # type: ignore[no-untyped-def]
+def sample_log_dir(tmp_path):  # type: ignore[no-untyped-def]
+    """Generate the ndjson the scan endpoint reads, into a temp directory.
+
+    Deliberately *generated* rather than read from `data/samples/`: that
+    directory is gitignored build output, so depending on it would make the
+    suite pass on a machine that had run the generator and fail on a fresh
+    clone or in CI. Tests should not rely on artifacts that are not in the
+    repository.
+
+    The generator is seeded, so the record set -- and therefore the exact
+    alerts the engine produces from it -- is identical on every run.
+    """
+    import json
+    import random
+    from datetime import UTC, datetime
+
+    from generate_synthetic_logs import generate
+
+    out_dir = tmp_path / "samples"
+    out_dir.mkdir()
+    aws, k8s = generate(
+        rng=random.Random(42),
+        benign_aws_count=200,
+        benign_k8s_count=200,
+        inject="all",
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    for name, records in (("cloudtrail.ndjson", aws), ("k8s_audit.ndjson", k8s)):
+        (out_dir / name).write_text("".join(json.dumps(r) + "\n" for r in records))
+    return out_dir
+
+
+@pytest.fixture
+def api_client(tmp_path, sample_log_dir):  # type: ignore[no-untyped-def]
     """A TestClient over the full API, backed by an in-memory database.
 
     Uses the template (no-model) LLM so assistant endpoints are exercised
@@ -179,7 +212,7 @@ def api_client(tmp_path):  # type: ignore[no-untyped-def]
     state = build_state(
         db_path=":memory:",
         rules_dir=rules_target,
-        data_dir=REPO_ROOT / "data" / "samples",
+        data_dir=sample_log_dir,
         llm=TemplateClient(),
     )
     with TestClient(create_app(state)) as client:
